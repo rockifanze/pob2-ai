@@ -517,6 +517,18 @@ function M.alloc_nodes(p)
 		end
 	end
 	build.spec:AddUndoState()
+	if p.recalc == false then
+		-- Tree only: paths are rebuilt by AllocNode, but the GUI-level rebuild
+		-- (global cache wipe + all outputs, ~1 s on big builds) is skipped.
+		-- Misc calculators still compute from the new allocation. Call
+		-- `recalculate` before reading summary/stats/snapshots.
+		return { allocated = true }
+	end
+	rebuild()
+	return M.summary()
+end
+
+function M.recalculate()
 	rebuild()
 	return M.summary()
 end
@@ -627,6 +639,86 @@ function M.node_power(p)
 		calcCalls = calls, fastCalls = fastCalls, seconds = os.clock() - start,
 		top = top, all = p.all and results or nil,
 	}
+end
+
+-- Multi-stat evaluation of passive changes, the building block for planning
+-- (pob2ai/planner.py). kind = "add": every reachable unallocated node with
+-- its whole path; kind = "remove": every allocated node together with the
+-- nodes that would be cut off with it (node.depends), as PoB's respec does.
+-- Returns, per set, the value of each key after the change. Shardable.
+local EHP_KEYS = { TotalEHP = true, SecondMinimalMaximumHitTaken = true }
+
+function M.eval_sets(p)
+	local keys = p.keys or { "CombinedDPS" }
+	local useFull, needEHP = false, false
+	for _, k in ipairs(keys) do
+		if k == "FullDPS" then useFull = true end
+		if EHP_KEYS[k] then needEHP = true end
+	end
+	local kind = p.kind or "add"
+	local maxDepth = p.max_depth or 6
+	local maxPoints = p.max_points or 1e9
+	local fastFor = function() return nil end
+	if (p.mode or "fast") == "fast" then
+		fastFor = nodeFastOptions(needEHP and "TotalEHP" or "CombinedDPS")
+	end
+	-- A fresh calculator: the one CalcsTab caches dates from the last full
+	-- rebuild, so after alloc_nodes(recalc=false) its base would be stale.
+	local calcFunc, base = build.calcsTab.calcs.getMiscCalculator(build)
+	local granted = build.calcsTab.mainEnv.grantedPassives
+	local spec = build.spec
+
+	local sets = { }
+	if kind == "add" then
+		for id, node in pairs(spec.nodes) do
+			if not node.alloc and node.path and node.modKey ~= "" and not granted[id]
+				and (node.pathDist or 1000) <= math.min(maxDepth, maxPoints)
+				and (p.include_ascendancy or not node.ascendancyName) then
+				local set = { }
+				for _, n in pairs(node.path) do set[n] = true end
+				sets[#sets + 1] = { node = node, set = set, points = node.pathDist }
+			end
+		end
+	elseif kind == "remove" then
+		for id, node in pairs(spec.allocNodes) do
+			if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" and not granted[id]
+				and (p.include_ascendancy or not node.ascendancyName) then
+				local set, points = { [node] = true }, 1
+				for _, dep in ipairs(node.depends or { }) do
+					if dep ~= node and not set[dep] then set[dep] = true; points = points + 1 end
+				end
+				sets[#sets + 1] = { node = node, set = set, points = points }
+			end
+		end
+	else
+		return nil, "kind must be add or remove"
+	end
+	table.sort(sets, function(a, b) return a.node.id < b.node.id end)
+	if p.shards and p.shards > 1 then
+		local mine = { }
+		for i, s in ipairs(sets) do
+			if (i - 1) % p.shards == p.shard then mine[#mine + 1] = s end
+		end
+		sets = mine
+	end
+
+	local start, fastCalls = os.clock(), 0
+	local rows = { }
+	for _, s in ipairs(sets) do
+		local opts = fastFor(s.set)
+		if opts then fastCalls = fastCalls + 1 end
+		local out = calcFunc(kind == "add" and { addNodes = s.set } or { removeNodes = s.set }, useFull, opts)
+		local values = setmetatable({ }, { __jsontype = "object" })
+		for _, k in ipairs(keys) do values[k] = tonumber(out[k]) or 0 end
+		local names = { }
+		for n in pairs(s.set) do if n ~= s.node then names[#names + 1] = n.dn end end
+		table.sort(names)
+		rows[#rows + 1] = { node = nodeInfo(s.node), points = s.points, values = values, alsoChanges = names }
+	end
+	local baseValues = setmetatable({ }, { __jsontype = "object" })
+	for _, k in ipairs(keys) do baseValues[k] = tonumber(base[k]) or 0 end
+	return { kind = kind, base = baseValues, rows = rows, calcCalls = #sets, fastCalls = fastCalls,
+		seconds = os.clock() - start }
 end
 
 -- Time PoB's own PowerBuilder (the heat-map pass the GUI runs), headless and

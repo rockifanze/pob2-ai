@@ -118,6 +118,21 @@ class WorkerPool:
             "top": rows[: params.get("top", 20)],
         }
 
+    def eval_sets(self, **params: Any) -> dict[str, Any]:
+        """Split eval_sets across workers by shard, then concatenate rows."""
+        n = len(self.workers)
+        if n == 1:
+            return self.workers[0].call("eval_sets", **params)
+        parts = list(self._ex.map(lambda i: self.workers[i].call("eval_sets", **dict(params, shard=i, shards=n)),
+                                  range(n)))
+        return {
+            "kind": parts[0]["kind"], "base": parts[0]["base"],
+            "rows": [r for p in parts for r in p["rows"]],
+            "calcCalls": sum(p["calcCalls"] for p in parts),
+            "fastCalls": sum(p["fastCalls"] for p in parts),
+            "seconds": max(p["seconds"] for p in parts),
+        }
+
     def close(self) -> None:
         for w in self.workers:
             w.close()

@@ -37,7 +37,7 @@ Expand-Archive tools/ooz/bun-0.2.4-x64-Release.zip tools/ooz
 ```
 AI（Claude Code 等）
  ├─ Skill  .claude/skills/pob2-ai/SKILL.md   工作流程與規則：數字只能來自引擎、先 snapshot 再改、標示假設
- └─ MCP    pob2ai/server.py         19 個工具
+ └─ MCP    pob2ai/server.py         21 個工具
      └─ Engine 介面  pob2ai/engines/base.py
          └─ pob（預設）  PoB 自己的 Lua 計算，跑在 LuaJIT worker（engine/worker.lua）
 ```
@@ -68,6 +68,8 @@ AI（Claude Code 等）
 | `allocate_nodes` / `equip_item` / `add_skill` | 修改 build | 是 |
 | `compare_item` | 候選裝備與目前裝備比較（每個可裝欄位） | 否 |
 | `suggest_nodes` | 依計算結果排序未點節點（含路徑與每點收益），預設 fast 模式 | 否 |
+| `plan_tree` | 多步天賦規劃：目標權重（例如 DPS 1、EHP 0.5）加上下限（例如 EHP ≥ 20000、冷抗 75），逐步列出節點與增益，並驗證預測值與實際重算一致 | 只有 apply=True |
+| `respec_candidates` | 已點節點中「拿掉損失最小」的排序（含會一起斷掉的節點），標出會破壞限制或屬性需求的項目 | 否 |
 | `search_nodes` / `export_build` | 搜尋節點；匯出 PoB 代碼或 XML | 否 |
 
 ## 天賦樹效能

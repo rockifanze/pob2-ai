@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pob2ai import planner  # noqa: E402
 from pob2ai.engines import create_engine  # noqa: E402
 
 
@@ -44,6 +45,15 @@ def main() -> None:
         eng.restore(name="base")
         d = eng.diff_builds(a="base", b="current", keys=None)
         check("restore", not d["nodes"]["added"] and not d["stats"])
+        plan = planner.plan_tree(eng, points=4, objective={"CombinedDPS": 1.0})
+        check("plan_tree", plan["pointsUsed"] > 0 and plan["verification"]["predictedMatchesReal"],
+              [s["node"] for s in plan["steps"]])
+        d = eng.diff_builds(a="base", b="current", keys=None)
+        check("plan_tree leaves build unchanged", not d["nodes"]["added"] and not d["stats"])
+        eng.allocate_nodes(node_ids=plan["allocateInOrder"], deallocate=False)
+        resp = planner.respec_candidates(eng, top=3)
+        check("respec_candidates", resp["evaluated"] > 0, [c["node"] for c in resp["candidates"]])
+        eng.restore(name="base")
         ex = eng.explain_stat(stat="TotalDPS", skill_index=None, max_rows=3)
         check("explain_stat", len(ex["groups"]) > 0, ex["skill"])
         audit = eng.audit_config(keys=None)

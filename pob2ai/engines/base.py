@@ -34,7 +34,12 @@ class Engine(ABC):
     def equip_item(self, *, item_text: str) -> dict: ...
 
     @abstractmethod
-    def allocate_nodes(self, *, node_ids: list[int], deallocate: bool) -> dict: ...
+    def allocate_nodes(self, *, node_ids: list[int], deallocate: bool, recalc: bool = True) -> dict:
+        """recalc=False changes the tree only (fast); call recalculate() before reading
+        summary/stats or taking a snapshot. Candidate evaluation does not need it."""
+
+    @abstractmethod
+    def recalculate(self) -> dict: ...
 
     # --- sandbox ----------------------------------------------------------------
     @abstractmethod
@@ -67,6 +72,15 @@ class Engine(ABC):
 
     @abstractmethod
     def node_power(self, **params: Any) -> dict: ...
+
+    @abstractmethod
+    def eval_sets(self, *, kind: str, keys: list[str], max_depth: int = 6,
+                  max_points: int | None = None, mode: str = "fast",
+                  include_ascendancy: bool = False) -> dict:
+        """Value of every key after each candidate passive change.
+        kind "add": each reachable unallocated node with its path;
+        kind "remove": each allocated node with the nodes cut off with it.
+        Returns {base: {key: v}, rows: [{node, points, values, alsoChanges}]}."""
 
     @abstractmethod
     def search_nodes(self, *, query: str, node_type: str | None, limit: int) -> list: ...

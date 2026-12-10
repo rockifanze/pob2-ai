@@ -43,8 +43,11 @@ class PobEngine(Engine):
     def equip_item(self, *, item_text):
         return self._mutate("equip_item", raw=item_text)
 
-    def allocate_nodes(self, *, node_ids, deallocate):
-        return self._mutate("alloc_nodes", ids=node_ids, dealloc=deallocate)
+    def allocate_nodes(self, *, node_ids, deallocate, recalc=True):
+        return self._mutate("alloc_nodes", ids=node_ids, dealloc=deallocate, recalc=recalc)
+
+    def recalculate(self):
+        return self._mutate("recalculate")
 
     # sandbox
     def snapshot(self, *, name):
@@ -79,6 +82,11 @@ class PobEngine(Engine):
         if len(self.pool.workers) > 1:
             return self.pool.node_power(**params)
         return self._read("node_power", **params)
+
+    def eval_sets(self, *, kind, keys, max_depth=6, max_points=None, mode="fast",
+                  include_ascendancy=False):
+        return self.pool.eval_sets(kind=kind, keys=keys, max_depth=max_depth, max_points=max_points,
+                                   mode=mode, include_ascendancy=include_ascendancy)
 
     def search_nodes(self, *, query, node_type=None, limit=30):
         return self._read("search_nodes", query=query, type=node_type, limit=limit)

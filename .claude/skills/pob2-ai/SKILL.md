@@ -48,12 +48,29 @@ value is judgement and explanation; the engine's value is the numbers. Keep thos
 3. Report: where damage and defence come from, the 2-3 weakest points, the assumptions it
    rests on. Use a short table of the key numbers.
 
-### Passive tree ("where should my next points go", "respec")
-1. `suggest_nodes(stat, max_depth, sort="perPoint")`; for defence use `TotalEHP`, `Life`,
-   `EnergyShield`. Run the trade-off stat too when the top picks look one-sided.
-2. Pick candidates; `snapshot`, `allocate_nodes`, `diff_builds` to confirm the combined
-   effect (gains are not additive), then keep or `restore`.
-3. Present: node name, points spent, gain and gain per point, and what it costs elsewhere.
+### Passive tree ("where should my next points go")
+1. Agree on the goal in the user's terms, then translate it:
+   - objective = weights on relative change, e.g. "mostly damage, some tankiness" ->
+     `{"CombinedDPS": 1, "TotalEHP": 0.5}`;
+   - constraints = hard minimums, e.g. "EHP at least 20k, cold res capped" ->
+     `{"TotalEHP": 20000, "ColdResist": 75}`.
+2. `plan_tree(points, objective, constraints)` returns the steps in order, the total change,
+   and `verification.predictedMatchesReal` (should be true). It does not change the build.
+3. Present the steps as a table (node, points, what it adds), the total, and anything
+   still unmet. To keep it: `snapshot("before")`, `plan_tree(..., apply=True)` or
+   `allocate_nodes(allocateInOrder)`, then `diff_builds("before")`.
+4. For a quick look at single nodes instead of a plan: `suggest_nodes(stat, max_depth)`.
+   The plan is greedy: one point at a time, best value per point. Mention that a distant
+   cluster can beat it when the user has many points to spend, and compare with a manual
+   path via snapshot/diff when that seems likely.
+
+### Respec ("which points can I take back")
+1. `respec_candidates(objective, constraints)`, by default damage and EHP weighted equally.
+2. Rows with `warnings` break a constraint or an attribute requirement.
+3. Zero loss only means DPS/EHP do not drop. Check what the node is for before
+   recommending removal: mana sustain, movement speed, ailment or stun handling, or a
+   skill other than the main one. Keystones change how the build works; name what they do.
+4. Typical use: refund the cheapest points, then `plan_tree` with the refunded points.
 
 ### Gear ("is this item an upgrade", "what should I upgrade")
 1. `compare_item(item_text, slot?)` with the in-game copied text. It tests every slot the
@@ -73,8 +90,8 @@ comparing alternatives (`"plan-crit"`, `"plan-es"`), then `diff_builds("plan-cri
 
 ## Speed
 
-`suggest_nodes` costs about 1-10 s (depending on the build and the number of workers);
-the other tools are well under a second. Prefer `max_depth` 4-6, and do not call
+`suggest_nodes` costs about 1-10 s and `plan_tree` about 1-2 s per step (depending on
+the build and the number of workers); the other tools are well under a second. Prefer `max_depth` 4-6, and do not call
 `suggest_nodes` for many stats in a row without a reason.
 
 ## Tool reference
@@ -88,4 +105,6 @@ the other tools are well under a second. Prefer `max_depth` 4-6, and do not call
 | snapshot, restore, list_snapshots, diff_builds | restore only | sandbox |
 | allocate_nodes, equip_item, add_skill | yes | changes (snapshot first) |
 | compare_item, suggest_nodes, search_nodes | no | what-if |
+| plan_tree | only with apply=True | multi-step passive plan with objective and constraints |
+| respec_candidates | no | cheapest allocated points to refund |
 | export_build | no | PoB code / XML |

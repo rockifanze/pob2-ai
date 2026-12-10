@@ -45,7 +45,7 @@
 
 ## 工具設計（MCP）
 
-### 第一階段：沙盒與解釋（讓 AI 能推理）
+### 第一階段：沙盒與解釋（讓 AI 能推理）——已完成
 - `snapshot(name)`、`restore(name)`、`list_snapshots()`
   - 在 worker 內存 build XML（每個 worker 都要廣播），試改後可以回復。
 - `diff_builds(a, b, keys?)`
@@ -57,7 +57,7 @@
 - `audit_config()`
   - 列出啟用中的條件與假設，並逐一計算「關掉它」的影響。
 
-### 第二階段：規劃（讓 AI 能優化）
+### 第二階段：規劃（讓 AI 能優化）——`plan_tree`、`respec_candidates` 已完成
 - `plan_tree(points, objective, constraints)`
   - 用 node power 貪婪演算法一次加一步。
   - objective 是 stat 的加權組合，constraints 是 stat 下限（EHP、抗性、屬性需求）。

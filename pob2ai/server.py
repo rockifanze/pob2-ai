@@ -19,6 +19,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from . import planner
 from .engines import Engine, create_engine
 
 mcp = MCPServer("pob2-ai")
@@ -178,6 +179,33 @@ def suggest_nodes(stat: str = "CombinedDPS", max_depth: int = 6, top: int = 20,
     skills for nodes that cannot change them (verified identical to "exact"). Read-only."""
     return engine().node_power(stat=stat, max_depth=max_depth, top=top, sort=sort,
                                include_ascendancy=include_ascendancy, mode=mode)
+
+
+@mcp.tool()
+def plan_tree(points: int, objective: dict[str, float] | None = None,
+              constraints: dict[str, float] | None = None, max_depth: int = 6,
+              apply: bool = False) -> dict:
+    """Plan where to spend `points` passive points, step by step (greedy, every candidate
+    computed by the engine). objective: weights on relative change, e.g.
+    {"CombinedDPS": 1, "TotalEHP": 0.5} (default DPS only). constraints: minimum values,
+    e.g. {"TotalEHP": 20000, "ColdResist": 75}; unmet ones are fixed first. Attribute
+    requirements of gear and gems are always kept. Returns each step (node, points, stat
+    changes), the total change and `allocateInOrder`. apply=False (default) leaves the
+    build unchanged; apply=True keeps the plan (snapshot first). Takes ~1-2 s per step."""
+    return planner.plan_tree(engine(), points=points, objective=objective,
+                             constraints=constraints, max_depth=max_depth, apply=apply)
+
+
+@mcp.tool()
+def respec_candidates(objective: dict[str, float] | None = None,
+                      constraints: dict[str, float] | None = None, top: int = 15) -> dict:
+    """Allocated passive nodes ranked by how little removing them costs per point refunded
+    (removing a node also removes nodes only reachable through it). Default objective
+    {"CombinedDPS": 1, "TotalEHP": 1}. Rows that would break a constraint or an attribute
+    requirement are flagged and sorted last. Utility the engine does not score (mana
+    sustain, movement, ailment immunity...) shows as zero loss: check before removing.
+    Read-only."""
+    return planner.respec_candidates(engine(), objective=objective, constraints=constraints, top=top)
 
 
 @mcp.tool()
