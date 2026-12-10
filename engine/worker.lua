@@ -609,6 +609,326 @@ function M.bench_power_builder(p)
 	return { seconds = os.clock() - start, stat = p.stat or "Offence/Defence" }
 end
 
+-------------------------------------------------------------------------------
+-- Sandbox: named snapshots of the whole build, and structured diffs between
+-- them. "current" always means the live build.
+
+local snapshots = { }
+
+local function numericOutput(output)
+	local out = { }
+	for k, v in pairs(output) do
+		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then out[k] = v end
+	end
+	return out
+end
+
+local function profile()
+	local nodes = { }
+	for id, node in pairs(build.spec.allocNodes) do
+		if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then nodes[id] = node.dn or tostring(id) end
+	end
+	local items = { }
+	for name, slot in pairs(build.itemsTab.slots) do
+		local item = build.itemsTab.items[slot.selItemId]
+		if item and not slot.inactive then items[name] = { name = item.name, raw = item:BuildRaw() } end
+	end
+	local skills = { }
+	for _, group in ipairs(build.skillsTab.socketGroupList) do
+		local gems = { }
+		for _, gem in ipairs(group.gemList or { }) do
+			gems[#gems + 1] = (gem.nameSpec or "?") .. " " .. tostring(gem.level) .. "/" .. tostring(gem.quality)
+				.. (gem.enabled == false and " (disabled)" or "")
+		end
+		skills[#skills + 1] = (group.enabled == false and "[disabled] " or "") .. table.concat(gems, " + ")
+	end
+	local config = { }
+	for k, v in pairs(build.configTab.configSets[build.configTab.activeConfigSetId].input) do config[k] = v end
+	local main = build.skillsTab.socketGroupList[build.mainSocketGroup]
+	return {
+		level = build.characterLevel,
+		ascendancy = build.spec.curAscendClassName,
+		mainSkill = main and main.displayLabel,
+		stats = numericOutput(build.calcsTab.mainOutput),
+		nodes = nodes, items = items, skills = skills, config = config,
+	}
+end
+
+local function getProfile(name)
+	if name == nil or name == "current" then return profile() end
+	local snap = snapshots[name]
+	return snap and snap.profile, (not snap) and ("no snapshot named " .. tostring(name)) or nil
+end
+
+function M.snapshot(p)
+	local name = p.name or "snapshot"
+	if name == "current" then return nil, "'current' is reserved for the live build" end
+	snapshots[name] = { xml = build:SaveDB("code"), profile = profile(), at = os.time() }
+	return M.list_snapshots()
+end
+
+function M.restore(p)
+	local snap = snapshots[p.name or ""]
+	if not snap then return nil, "no snapshot named " .. tostring(p.name) end
+	loadBuildFromXML(snap.xml, "pob2-ai")
+	rebuild()
+	return M.summary()
+end
+
+function M.list_snapshots()
+	local out = { }
+	for name, snap in pairs(snapshots) do
+		out[#out + 1] = { name = name, at = snap.at, mainSkill = snap.profile.mainSkill,
+			points = (function() local n = 0 for _ in pairs(snap.profile.nodes) do n = n + 1 end return n end)() }
+	end
+	table.sort(out, function(a, b) return a.at < b.at or (a.at == b.at and a.name < b.name) end)
+	return out
+end
+
+local function setDiff(a, b)
+	local added, removed = { }, { }
+	for k, v in pairs(b) do if a[k] == nil then added[#added + 1] = v end end
+	for k, v in pairs(a) do if b[k] == nil then removed[#removed + 1] = v end end
+	table.sort(added); table.sort(removed)
+	return added, removed
+end
+
+-- keys: list of output keys, or "all" for every numeric output that changed.
+function M.diff_builds(p)
+	local a, ea = getProfile(p.a)
+	if not a then return nil, ea end
+	local b, eb = getProfile(p.b or "current")
+	if not b then return nil, eb end
+	local stats = setmetatable({ }, { __jsontype = "object" })
+	local keys = p.keys
+	if keys == "all" then
+		keys = { }
+		for k in pairs(a.stats) do keys[#keys + 1] = k end
+		for k in pairs(b.stats) do if a.stats[k] == nil then keys[#keys + 1] = k end end
+		table.sort(keys)
+	end
+	for _, k in ipairs(keys or DEFAULT_STATS) do
+		local x, y = a.stats[k], b.stats[k]
+		if x ~= y and (x or y) then
+			stats[k] = { before = x, after = y, delta = (x and y) and y - x or nil,
+				pct = (x and y and x ~= 0) and (y - x) / math.abs(x) * 100 or nil }
+		end
+	end
+	local nodesAdded, nodesRemoved = setDiff(a.nodes, b.nodes)
+	local items = { }
+	local slots = { }
+	for s in pairs(a.items) do slots[s] = true end
+	for s in pairs(b.items) do slots[s] = true end
+	for s in pairs(slots) do
+		local x, y = a.items[s], b.items[s]
+		if not x or not y or x.raw ~= y.raw then
+			items[#items + 1] = { slot = s, before = x and x.name, after = y and y.name,
+				note = (x and y and x.name == y.name) and "same item name, mods differ" or nil }
+		end
+	end
+	table.sort(items, function(u, v) return u.slot < v.slot end)
+	local skA, skB = { }, { }
+	for _, s in ipairs(a.skills) do skA[s] = s end
+	for _, s in ipairs(b.skills) do skB[s] = s end
+	local skillsAdded, skillsRemoved = setDiff(skA, skB)
+	local config = { }
+	local cfgKeys = { }
+	for k in pairs(a.config) do cfgKeys[k] = true end
+	for k in pairs(b.config) do cfgKeys[k] = true end
+	for k in pairs(cfgKeys) do
+		if a.config[k] ~= b.config[k] then
+			config[#config + 1] = { var = k, before = a.config[k], after = b.config[k] }
+		end
+	end
+	table.sort(config, function(u, v) return u.var < v.var end)
+	return {
+		a = p.a, b = p.b or "current",
+		mainSkill = a.mainSkill ~= b.mainSkill and { before = a.mainSkill, after = b.mainSkill } or nil,
+		level = a.level ~= b.level and { before = a.level, after = b.level } or nil,
+		stats = stats,
+		nodes = { added = nodesAdded, removed = nodesRemoved },
+		items = items,
+		skills = { added = skillsAdded, removed = skillsRemoved },
+		config = config,
+	}
+end
+
+-------------------------------------------------------------------------------
+-- explain_stat: the Calcs tab breakdown for one output stat, produced by
+-- PoB's own CalcBreakdownControl (the hover panel in the GUI).
+
+local calcSections
+local function stripColors(s)
+	return (tostring(s or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
+end
+
+-- CombinedDPS / FullDPS are sums of components with no breakdown of their own.
+local DPS_PARTS = { "TotalDPS", "TotalDot", "BleedDPS", "IgniteDPS", "PoisonDPS", "ImpaleDPS",
+	"DecayDPS", "BurningGroundDPS", "CausticGroundDPS", "CullMultiplier", "ReservationDPSMultiplier" }
+
+local function readBreakdown(colData, maxRows)
+	local ctl = build.calcsTab.controls.breakdown
+	ctl:SetBreakdownData(colData, false)
+	local parts = { }
+	for _, s in ipairs(ctl.sectionList or { }) do
+		if s.type == "TEXT" then
+			local lines = { }
+			for _, l in ipairs(s.lines) do lines[#lines + 1] = stripColors(l) end
+			parts[#parts + 1] = { kind = "formula", lines = lines }
+		elseif s.type == "TABLE" then
+			local rows = { }
+			for i, r in ipairs(s.rowList) do
+				if i > maxRows then break end
+				local row = { }
+				for _, col in ipairs(s.colList) do
+					local v = r[col.key]
+					if v ~= nil and v ~= "" then row[col.label] = stripColors(v) end
+				end
+				rows[#rows + 1] = setmetatable(row, { __jsontype = "object" })
+			end
+			parts[#parts + 1] = { kind = "table", label = s.label and stripColors(s.label), rows = rows,
+				totalRows = #s.rowList, footer = s.footer and stripColors(s.footer) }
+		end
+	end
+	ctl:SetBreakdownData()
+	return parts
+end
+
+-- The Calcs tab keeps its own skill selection (default: group 1). Point it at
+-- the main skill (or `index`) so the breakdown matches the numbers reported.
+local function syncCalcsSkill(index)
+	local idx = index or build.mainSocketGroup
+	local group = build.skillsTab.socketGroupList[idx]
+	if not group then return nil, "no skill group " .. tostring(idx) end
+	local input = build.calcsTab.input
+	if input.skill_number ~= idx or group.mainActiveSkillCalcs ~= group.mainActiveSkill
+		or group.skillPartCalcs ~= group.skillPart then
+		input.skill_number = idx
+		group.mainActiveSkillCalcs = group.mainActiveSkill
+		group.skillPartCalcs = group.skillPart
+		rebuild()
+	end
+	return group
+end
+
+function M.explain_stat(p)
+	local stat = p.stat or "TotalDPS"
+	local maxRows = p.max_rows or 12
+	local group, gerr = syncCalcsSkill(p.skill_index)
+	if not group then return nil, gerr end
+	local output = build.calcsTab.calcsEnv.player.output
+	if stat == "CombinedDPS" or stat == "FullDPS" then
+		local parts = setmetatable({ }, { __jsontype = "object" })
+		for _, k in ipairs(DPS_PARTS) do
+			if type(output[k]) == "number" and output[k] ~= 0 then parts[k] = output[k] end
+		end
+		return { stat = stat, skill = group.displayLabel, value = build.calcsTab.mainOutput[stat], components = parts,
+			note = "Sum of components; call explain_stat on a component (usually TotalDPS) for its breakdown."
+				.. (stat == "FullDPS" and " FullDPS adds every skill marked 'include in Full DPS'." or "") }
+	end
+	calcSections = calcSections or LoadModule("Modules/CalcSections")
+	local needle = "output:" .. stat .. "}"
+	local groups = { }
+	for _, sec in ipairs(calcSections) do
+		for _, sub in ipairs(sec[5] or { }) do
+			local hit = false
+			for _, row in ipairs(sub.data or { }) do
+				local col = row[1]
+				if type(col) == "table" and col.format and col.format:find(needle, 1, true) then hit = true end
+			end
+			if hit and build.calcsTab:CheckFlag(sub) then
+				local rows = { }
+				for _, row in ipairs(sub.data or { }) do
+					local col = row[1]
+					if type(col) == "table" and col.format and build.calcsTab:CheckFlag(row) then
+						local values = setmetatable({ }, { __jsontype = "object" })
+						for key in col.format:gmatch("output:(%a+)") do
+							if output[key] ~= nil and type(output[key]) ~= "table" then values[key] = output[key] end
+						end
+						local parts = readBreakdown(col, maxRows)
+						if next(values) or #parts > 0 then
+							rows[#rows + 1] = { label = row.label, values = values, breakdown = parts }
+						end
+					end
+				end
+				groups[#groups + 1] = { section = sec[2], group = sub.label, rows = rows }
+			end
+		end
+	end
+	if #groups == 0 then
+		return nil, "no Calcs-tab entry shows output " .. stat .. " for this build (check the key with get_stats)"
+	end
+	return { stat = stat, skill = group.displayLabel, value = output[stat], groups = groups }
+end
+
+-------------------------------------------------------------------------------
+-- audit_config: every configuration option that currently changes the
+-- calculation, whether the user set it or it is on by default, and what the
+-- chosen stats lose or gain when it is reset to neutral.
+
+local configOptions
+local function isNeutral(varData, v)
+	if varData.type == "check" then return not v end
+	if varData.type == "count" or varData.type == "integer" or varData.type == "countAllowZero" or varData.type == "float" then
+		return v == nil or v == 0
+	end
+	if varData.type == "list" then return v == nil or v == varData.list[1].val end
+	if varData.type == "text" then return v == nil or v == "" end
+	return true
+end
+
+local function neutralValue(varData)
+	if varData.type == "check" then return false end
+	if varData.type == "list" then return varData.list[1].val end
+	if varData.type == "text" then return "" end
+	return 0
+end
+
+function M.audit_config(p)
+	configOptions = configOptions or LoadModule("Modules/ConfigOptions")
+	local configTab = build.configTab
+	local input = configTab.configSets[configTab.activeConfigSetId].input
+	local keys = p.keys or { "CombinedDPS", "FullDPS", "TotalEHP", "Life", "EnergyShield" }
+	local useFull = false
+	for _, k in ipairs(keys) do if k == "FullDPS" then useFull = true end end
+	-- Config only enters the calc through configTab.modList, which initEnv reads
+	-- on every call, so a misc calculator measures each toggle without a full
+	-- GUI rebuild. The build itself is never changed.
+	local calcFunc = build.calcsTab.calcs.getMiscCalculator(build)
+	local base = pick(calcFunc({ }, useFull), keys)
+	local out = { }
+	local section
+	for _, varData in ipairs(configOptions) do
+		if varData.section then section = varData.section end
+		local var = varData.var
+		local control = var and configTab.varControls[var]
+		if var and varData.apply and control and control:IsShown() and not isNeutral(varData, input[var]) then
+			local old = input[var]
+			local def = configTab.defaultState[var]
+			local entry = { var = var, label = varData.label and stripColors(varData.label), section = section,
+				value = old, default = def, source = (old == def) and "default" or "user" }
+			if p.impact ~= false then
+				input[var] = neutralValue(varData)
+				local ok, err = pcall(function()
+					configTab:BuildModList()
+					entry.ifReset = diff(base, calcFunc({ }, useFull), keys)
+				end)
+				input[var] = old
+				configTab:BuildModList()
+				if not ok then entry.error = tostring(err) end
+			end
+			out[#out + 1] = entry
+		end
+	end
+	local function weight(e)
+		local w = 0
+		for _, d in pairs(e.ifReset or { }) do w = math.max(w, math.abs(d.pct or 0)) end
+		return w
+	end
+	table.sort(out, function(x, y) return weight(x) > weight(y) end)
+	return { stats = base, options = out }
+end
+
 function M.eval(p)
 	-- Development escape hatch: run Lua inside the worker. Only reachable over
 	-- the local stdio pipe of a process we started.

@@ -22,7 +22,22 @@ uv sync
 
 **為什麼需要 `setup_luajit.py`**：PoB 的 Lua 程式碼用了 `x += 1` 這種語法，只有 PoB 自帶、打過 patch 的 `runtime/lua51.dll` 能解析，但 PoB 沒有附 console 版的執行檔。這個腳本會複製標準的 `luajit.exe`，把它唯一用到的版本檢查符號 `luaJIT_version_2_1_<N>` 改成 PoB DLL 匯出的名稱（兩者長度相同，可以原地替換），並複製 PoB 的 runtime DLL 到同一個目錄。
 
-## MCP server
+## 架構：Skill + MCP + 引擎
+
+```
+AI（Claude Code 等）
+ ├─ Skill  skill/pob2-ai/SKILL.md   工作流程與規則：數字只能來自引擎、先 snapshot 再改、標示假設
+ └─ MCP    pob2ai/server.py         19 個工具
+     └─ Engine 介面  pob2ai/engines/base.py
+         └─ pob（預設）  PoB 自己的 Lua 計算，跑在 LuaJIT worker（engine/worker.lua）
+```
+
+引擎由 `POB2AI_ENGINE` 選擇。之後如果有更好的引擎（授權取得或開源），只要實作同一個介面即可，Skill 與 MCP 不用改。
+
+### 在 Claude Code 使用
+- 在本 repo 開 Claude Code：`.mcp.json` 會自動提供 `pob2-ai` MCP server（4 個 worker）。
+- 安裝 Skill：把 `skill/pob2-ai` 複製到 `~/.claude/skills/pob2-ai`（所有專案可用）或 `.claude/skills/pob2-ai`。
+- 在其他目錄使用 MCP：
 
 ```json
 { "mcpServers": { "pob2-ai": {
@@ -30,15 +45,18 @@ uv sync
     "env": { "POB2AI_WORKERS": "4" } } } }
 ```
 
-| Tool | 功能 |
-|---|---|
-| `load_build` / `new_build` / `export_build` | 讀入 XML、PoB code 或本機檔案；建立新 build；匯出 |
-| `build_summary` / `get_stats` | PoB 計算出的數值 |
-| `add_skill` / `equip_item` | 加入技能組（PoB 貼上格式）；裝備遊戲內複製的物品文字 |
-| `compare_item` | 用 PoB 引擎（與 tooltip 比較相同的 `repSlotName/repItem` 路徑）比較候選裝備，列出每個可裝欄位的數值變化 |
-| `suggest_nodes` | 依 PoB 計算結果排序未點的天賦節點（含整條路徑、每點收益） |
-| `search_nodes` / `allocate_nodes` | 搜尋節點、自動找路徑點選或取消 |
-| `list_planner_builds` / `load_planner_build` | 列出並匯入遊戲內 Build Planner 的 `.build` 檔（天賦、技能、裝備） |
+| Tool | 功能 | 會改 build |
+|---|---|---|
+| `load_build` / `load_planner_build` / `new_build` | 讀入 PoB XML、代碼、檔案，或遊戲內 `.build` | 是 |
+| `build_summary` / `get_stats` | 計算出的數值 | 否 |
+| `explain_stat` | 某個數值的計算拆解：公式步驟，以及每一步的 mod 來源（節點、裝備、技能、設定） | 否 |
+| `audit_config` | 目前生效的設定假設（王、充能、Rage、增益、任務獎勵…），以及每個重設後數值會變多少 | 否 |
+| `snapshot` / `restore` / `list_snapshots` | 沙盒：存檔與還原 | 只有 restore |
+| `diff_builds` | 兩個 snapshot（或目前 build）的數值、天賦、裝備、技能、設定差異 | 否 |
+| `allocate_nodes` / `equip_item` / `add_skill` | 修改 build | 是 |
+| `compare_item` | 候選裝備與目前裝備比較（每個可裝欄位） | 否 |
+| `suggest_nodes` | 依計算結果排序未點節點（含路徑與每點收益），預設 fast 模式 | 否 |
+| `search_nodes` / `export_build` | 搜尋節點；匯出 PoB 代碼或 XML | 否 |
 
 ## 天賦樹效能
 

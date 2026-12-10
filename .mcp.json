@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pob2-ai": {
+      "command": "uv",
+      "args": ["run", "pob2ai-mcp"],
+      "env": { "POB2AI_WORKERS": "4" }
+    }
+  }
+}
