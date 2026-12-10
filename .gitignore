@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+tools/luajit-pob/
+tools/ooz/
+work/
+*.log
