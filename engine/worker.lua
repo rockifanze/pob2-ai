@@ -93,15 +93,18 @@ local function hasRadiusJewels()
 	return false
 end
 
--- Build calc options for the node loop. `nodeAlloc` can never be accelerated
--- here: allocating nodes is the thing we are measuring.
+-- Calc options for the node loop. `nodeAlloc` can never be accelerated here:
+-- allocating nodes is the thing being measured. `skills` is deliberately NOT
+-- accelerated: on a real build (Monk/Invoker) reusing the skill list gave
+-- wrong results (relative error ~1e12) for a ~17% speed-up.
 local function nodeFastOptions(stat)
-	return {
+	local opts = {
 		requirementsGems = true,
 		-- Item caches include radius-jewel node lists that depend on allocation.
 		requirementsItems = not hasRadiusJewels(),
 		skipEHP = stat ~= "TotalEHP" and stat ~= "SecondMinimalMaximumHitTaken",
 	}
+	return function() return opts end
 end
 
 -------------------------------------------------------------------------------
@@ -152,6 +155,201 @@ function M.load_build(p)
 	loadBuildFromXML(xml, p.name or "pob2-ai")
 	rebuild()
 	return M.summary()
+end
+
+-------------------------------------------------------------------------------
+-- In-game Build Planner (.build) import: the reverse of PoB's own
+-- Modules/BuildExportPoE2.lua. Format notes:
+--   ascendancy          internal id, e.g. "Monk2"
+--   passives[]          { id = PassiveSkills.Id (tree node stringId), weapon_set }
+--   skills[]            { id = gem gameId, additional_text = "Level 20, 20% Quality",
+--                         support_skills = { gameId | { id, additional_text } } }
+--   inventory_slots[]   { inventory_id, slot_x, additional_text = Custom Text markup }
+
+local MARKUP_RARITY = {
+	["255,255,119"] = "RARE", ["136,136,255"] = "MAGIC",
+	["175,96,37"] = "UNIQUE", ["200,200,200"] = "NORMAL", ["96,192,96"] = "RELIC",
+}
+-- Mod colours BuildExportPoE2 writes (via itemLib.formatModLine):
+--   CRAFTED/ENCHANTED B8DAF1 -> rune/enchant, FRACTURED A29160, MAGIC 8888FF -> other
+local MARKUP_MOD = { ["184,218,241"] = "enchant", ["162,145,96"] = "fractured" }
+
+local function gemByGameId(id)
+	local variants = data.gemsByGameId[id] or data.gemsByGameId[(id:gsub("/Gem/", "/Gems/"))]
+	if not variants then return nil end
+	local best
+	for variantId, gem in pairs(variants) do
+		if not best or variantId < best[1] then best = { variantId, gem } end
+	end
+	return best and best[2]
+end
+
+local function parseGemText(text)
+	text = text or ""
+	return tonumber(text:match("Level (%d+)")), tonumber(text:match("(%d+)%% Quality"))
+end
+
+-- Custom Text markup -> PoB item text. Returns raw text, or nil and a reason.
+local function markupItem(markup)
+	local rgb, names, body = markup:match("^<rgb%(([%d, ]+)%)>{<b>{(.-)}}(.*)$")
+	if not rgb then return nil, "no item header" end
+	rgb = rgb:gsub("%s", "")
+	local rarity = MARKUP_RARITY[rgb]
+	if not rarity then return nil, "unknown rarity colour " .. rgb end
+	local lines = { "Rarity: " .. rarity }
+	for line in names:gmatch("[^\n]+") do lines[#lines + 1] = line end
+	local implicit, explicit = { }, { }
+	for col, text in body:gmatch("<rgb%(([%d, ]+)%)>{(.-)}%s*\n?") do
+		local kind = MARKUP_MOD[col:gsub("%s", "")]
+		if kind == "enchant" then
+			implicit[#implicit + 1] = "{enchant}" .. text
+		elseif kind == "fractured" then
+			explicit[#explicit + 1] = "{fractured}" .. text
+		else
+			explicit[#explicit + 1] = text
+		end
+	end
+	lines[#lines + 1] = "Implicits: " .. #implicit
+	for _, l in ipairs(implicit) do lines[#lines + 1] = l end
+	for _, l in ipairs(explicit) do lines[#lines + 1] = l end
+	return table.concat(lines, "\n")
+end
+
+local function chooseMainSkill(prefer)
+	local groups = build.skillsTab.socketGroupList
+	if prefer then
+		local want = prefer:lower()
+		for i, g in ipairs(groups) do
+			if (g.displayLabel or ""):lower():find(want, 1, true) then return i, "requested" end
+		end
+	end
+	-- Evaluate each group as the main skill with PoB and keep the highest.
+	local bestIndex, bestDps = 1, -1
+	for i in ipairs(groups) do
+		build.mainSocketGroup = i
+		rebuild()
+		local out = build.calcsTab.mainOutput
+		local dps = math.max(out.FullDPS or 0, out.CombinedDPS or 0)
+		if dps > bestDps then bestIndex, bestDps = i, dps end
+	end
+	return bestIndex, "highest CombinedDPS"
+end
+
+function M.load_buildplanner(p)
+	local text = p.text
+	if not text then
+		local f = io.open(p.path, "rb")
+		if not f then return nil, "cannot open " .. tostring(p.path) end
+		text = f:read("*a"); f:close()
+	end
+	local bp, _, perr = json.decode(text)
+	if type(bp) ~= "table" then return nil, "not a .build JSON file: " .. tostring(perr) end
+	local report = { missingPassives = { }, missingGems = { }, unresolvedItems = { },
+		items = setmetatable({ }, { __jsontype = "object" }) }
+
+	newBuild()
+	local spec = build.spec
+	local byStringId = { }
+	for id, node in pairs(spec.nodes) do
+		if node.stringId then byStringId[node.stringId] = id end
+	end
+	local hashes, weaponSets = { }, { }
+	for _, entry in ipairs(bp.passives or { }) do
+		local id = byStringId[entry.id]
+		if id then
+			hashes[#hashes + 1] = id
+			weaponSets[id] = entry.weapon_set or 0
+		else
+			report.missingPassives[#report.missingPassives + 1] = entry.id
+		end
+	end
+	if not bp.ascendancy or not spec.tree.internalAscendNameMap[bp.ascendancy] then
+		return nil, "unknown ascendancy " .. tostring(bp.ascendancy)
+	end
+	spec:ImportFromNodeList(bp.ascendancy, nil, nil, 0, hashes, weaponSets, { }, { })
+
+	local slotByKey = { }
+	for slotName, m in pairs(data.buildFileInventorySlotMap) do
+		slotByKey[m.id .. "#" .. m.slot_x] = slotName
+	end
+	for _, inv in ipairs(bp.inventory_slots or { }) do
+		local slotName = slotByKey[inv.inventory_id .. "#" .. (inv.slot_x or 0)]
+		local raw, why = markupItem(inv.additional_text or "")
+		local item = raw and new("Item"):Item(raw)
+		if not slotName then
+			why = "unknown inventory slot " .. inv.inventory_id .. "/" .. tostring(inv.slot_x)
+		elseif item and not item.base then
+			why = "base type not recognised"
+		end
+		if slotName and item and item.base then
+			item:NormaliseQuality()
+			build.itemsTab:AddItem(item, true)
+			build.itemsTab.slots[slotName]:SetSelItemId(item.id)
+			report.items[slotName] = item.name
+		else
+			report.unresolvedItems[#report.unresolvedItems + 1] = {
+				slot = slotName or inv.inventory_id, reason = why, text = raw }
+		end
+	end
+	build.itemsTab:PopulateSlots()
+
+	-- The planner can repeat identical skill entries; in PoB a repeated group
+	-- would apply its buffs/auras again, so keep the first of each.
+	local seenSkill, duplicates = { }, 0
+	for _, s in ipairs(bp.skills or { }) do
+		local key = { s.id, s.additional_text or "" }
+		for _, sup in ipairs(s.support_skills or { }) do
+			key[#key + 1] = type(sup) == "table" and (sup.id .. "|" .. (sup.additional_text or "")) or sup
+		end
+		key = table.concat(key, "|")
+		local active = gemByGameId(s.id)
+		if seenSkill[key] and not p.keep_duplicate_skills then
+			duplicates = duplicates + 1
+		elseif not active then
+			report.missingGems[#report.missingGems + 1] = s.id
+		else
+			local level, quality = parseGemText(s.additional_text)
+			local group = { label = "", enabled = true, gemList = { } }
+			local function add(gem, lvl, q)
+				group.gemList[#group.gemList + 1] = {
+					nameSpec = gem.name, gemId = gem.id, level = lvl, quality = q or 0,
+					enabled = true, count = 1, enableGlobal1 = true, enableGlobal2 = true }
+			end
+			add(active, level or active.naturalMaxLevel or 20, quality)
+			for _, sup in ipairs(s.support_skills or { }) do
+				local sid = type(sup) == "table" and sup.id or sup
+				local gem = gemByGameId(sid)
+				if gem then
+					local l, q = parseGemText(type(sup) == "table" and sup.additional_text or nil)
+					add(gem, l or 1, q)
+				else
+					report.missingGems[#report.missingGems + 1] = sid
+				end
+			end
+			build.skillsTab.socketGroupList[#build.skillsTab.socketGroupList + 1] = group
+			build.skillsTab:ProcessSocketGroup(group)
+			seenSkill[key] = true
+		end
+	end
+	report.duplicateSkillsSkipped = duplicates
+
+	if p.level then
+		build.characterLevel = p.level
+		build.characterLevelAutoMode = false
+	end
+	rebuild()
+	local t = os.clock()
+	local mainIndex, why = chooseMainSkill(p.main_skill)
+	report.mainSkillSeconds = os.clock() - t
+	build.mainSocketGroup = mainIndex
+	rebuild()
+
+	local summary = M.summary()
+	report.mainSkill = { index = mainIndex, label = build.skillsTab.socketGroupList[mainIndex].displayLabel, chosenBy = why }
+	report.passivesImported = #hashes
+	report.passivesInFile = #(bp.passives or { })
+	summary.import = report
+	return summary
 end
 
 function M.get_build(p)
@@ -284,9 +482,15 @@ function M.node_power(p)
 	if not entry then return nil, "unknown stat " .. stat end
 	local useFull = stat == "FullDPS"
 	local maxDepth = p.max_depth or 6
-	local mode = p.mode or "exact"  -- "fast" measured no faster on light builds; opt in
-	local fastOpts = mode == "fast" and nodeFastOptions(stat) or nil
+	local mode = p.mode or "exact"
+	local fastFor = mode == "fast" and nodeFastOptions(stat) or function() return nil end
 	local calcFunc, base = build.calcsTab:GetMiscCalculator()
+	local fastCalls = 0
+	local function calc(nodeSet)
+		local opts = fastFor(nodeSet)
+		if opts then fastCalls = fastCalls + 1 end
+		return calcFunc({ addNodes = nodeSet }, useFull, opts)
+	end
 	local baseValue = data.powerStatList.GetFromOutput(base, entry)
 	local granted = build.calcsTab.mainEnv.grantedPassives
 
@@ -315,7 +519,7 @@ function M.node_power(p)
 	for _, node in ipairs(candidates) do
 		local single = cache[node.modKey]
 		if not single then
-			local out = calcFunc({ addNodes = { [node] = true } }, useFull, fastOpts)
+			local out = calc({ [node] = true })
 			single = data.powerStatList.GetFromOutput(out, entry) - baseValue
 			cache[node.modKey] = single
 			calls = calls + 1
@@ -324,7 +528,7 @@ function M.node_power(p)
 		if node.pathDist > 1 then
 			local pathNodes = { }
 			for _, n in pairs(node.path) do pathNodes[n] = true end
-			local out = calcFunc({ addNodes = pathNodes }, useFull, fastOpts)
+			local out = calc(pathNodes)
 			pathGain = data.powerStatList.GetFromOutput(out, entry) - baseValue
 			calls = calls + 1
 		end
@@ -339,7 +543,7 @@ function M.node_power(p)
 	for i = 1, math.min(p.top or 20, #results) do top[i] = results[i] end
 	return {
 		stat = stat, base = baseValue, mode = mode, candidates = #candidates,
-		calcCalls = calls, seconds = os.clock() - start,
+		calcCalls = calls, fastCalls = fastCalls, seconds = os.clock() - start,
 		top = top, all = p.all and results or nil,
 	}
 end

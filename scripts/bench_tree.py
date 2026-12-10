@@ -61,6 +61,14 @@ return {
 
 
 def setup(worker: Worker, args: argparse.Namespace) -> dict:
+    if args.build and args.build.lower().endswith(".build"):
+        r = worker.call("load_buildplanner", path=str(Path(args.build).resolve()))
+        imp = r["import"]
+        print(f"planner import: {imp['passivesImported']}/{imp['passivesInFile']} passives, "
+              f"{len(imp['items'])} items, {len(imp['unresolvedItems'])} unresolved, "
+              f"{len(imp['missingGems'])} missing gems, {imp['duplicateSkillsSkipped']} duplicate skills skipped, "
+              f"main skill {imp['mainSkill']['label']} ({imp['mainSkillSeconds']:.1f}s to choose)")
+        return r
     if args.build:
         return worker.call("load_build", path=str(Path(args.build).resolve()))
     if args.code:
@@ -73,7 +81,7 @@ def setup(worker: Worker, args: argparse.Namespace) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--build", help="PoB build XML file")
+    ap.add_argument("--build", help="PoB build .xml, or an in-game Build Planner .build file")
     ap.add_argument("--code", help="PoB build code")
     ap.add_argument("--points", type=int, default=80, help="points for the synthetic build")
     ap.add_argument("--stat", default="CombinedDPS")
@@ -100,7 +108,7 @@ def main() -> None:
     fast = w.call("node_power", stat=args.stat, max_depth=args.depth, mode="fast", all=True, top=10)
     for r in (exact, fast):
         print(f"  {r['mode']:5s} 1 worker   {r['seconds']:8.2f}s  "
-              f"({r['candidates']} nodes, {r['calcCalls']} calcs)")
+              f"({r['candidates']} nodes, {r['calcCalls']} calcs, {r.get('fastCalls', 0)} accelerated)")
 
     # The fast path must agree with the exact one.
     ex = {row["node"]["id"]: row["pathGain"] for row in exact["all"]}

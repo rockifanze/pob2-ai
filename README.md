@@ -38,6 +38,7 @@ uv sync
 | `compare_item` | 用 PoB 引擎（與 tooltip 比較相同的 `repSlotName/repItem` 路徑）比較候選裝備，列出每個可裝欄位的數值變化 |
 | `suggest_nodes` | 依 PoB 計算結果排序未點的天賦節點（含整條路徑、每點收益） |
 | `search_nodes` / `allocate_nodes` | 搜尋節點、自動找路徑點選或取消 |
+| `list_planner_builds` / `load_planner_build` | 列出並匯入遊戲內 Build Planner 的 `.build` 檔（天賦、技能、裝備） |
 
 ## 天賦樹效能
 
@@ -45,17 +46,18 @@ uv sync
 python scripts/bench_tree.py [--build x.xml | --code <code>] [--workers N]
 ```
 
-合成 build（Sorceress，80 點，Fireball）的實測結果：
+實測一個真實 build（遊戲 Build Planner 的 Monk/Invoker、117 點、Ice Strike，CombinedDPS ≈ 165k）：
 
 | 計算方式 | 時間 |
 |---|---|
-| PoB `PowerBuilder` 熱力圖，CombinedDPS，全樹（不含 GUI 每格 100ms 分段的額外延遲） | 8.77s |
-| 同上，限制 depth ≤ 6 | 1.38s |
-| pob2-ai `node_power` exact，depth ≤ 6 | **0.54s** |
+| PoB `PowerBuilder` 熱力圖，CombinedDPS，全樹（不含 GUI 每格 100ms 分段的額外延遲） | 24.0s |
+| 同上，限制 depth ≤ 6 | 7.7s |
+| pob2-ai `node_power` exact，depth ≤ 6，1 worker（929 個節點，1259 次計算） | 5.0s |
+| 同上，**8 workers** | **1.66s** |
 
-- 主要原因：PoB 會對整棵樹每個節點都做完整計算，還會額外計算已點節點的移除收益。`node_power` 只計算 `max_depth` 內可到達的節點，並以 modKey 去除重複。
-- PoB 的加速路徑（`fastCalcOptions`）在節點迴圈中**沒有變快**，所以預設不用（`mode="fast"` 可手動開啟；benchmark 會驗證兩者結果一致）。
-- 多 worker 平行：在這個輕量 build 上效益不大（單次計算 4ms）；終局 build 單次計算重得多，需要用真實 build 實測。
+- 每次節點計算約 5ms，profiler 顯示其中 **48% 是 `initEnv`**（重建 mod list 與技能），52% 是 `perform`。
+- 試過用 PoB 的 `accelerate.skills` 重用技能清單，速度只快 17%，**結果卻錯了**（相對誤差約 1e12），已移除。`mode="fast"` 只保留驗證過正確的加速旗標，但目前沒有比 exact 快。
+- 真正有效的是：只計算 `max_depth` 內可到達的節點、以 modKey 去除重複，並用多個 process 平行計算。
 
 ## 從遊戲客戶端產生天賦樹（treegen）
 
@@ -75,3 +77,18 @@ headless 執行 PoB 自己的 exporter（`src/Export/Scripts/passivetree.lua`）
 已知限制：
 - dat 欄位格式定義在 PoB 的 `src/Export/spec.lua`。GGG 若改了 dat 欄位，仍需有人更新 spec。
 - 新的 tree 版本（例如 `0_6`）還需要在 `GameVersions.lua` 註冊，並準備 sprite 檔。目前 `--install` 只覆寫已存在版本的 `tree.lua` / `tree.json`。
+
+## 匯入遊戲 Build Planner 的 `.build`
+
+`load_planner_build` 是 PoB `Modules/BuildExportPoE2.lua` 的反向操作：
+
+- **天賦**：`passives[].id` 對應 tree 節點的 `stringId`；`weapon_set` 對應 `allocMode`。
+- **昇華**：用 `internalAscendNameMap` 對應（例如 `Monk2` → Invoker）。
+- **寶石**：用 `data.gemsByGameId` 對應。等級與品質從 `"Level 20, 20% Quality"` 解析。GGG 資料中偶爾出現 `Metadata/Items/Gem/`（少了 s）的拼法，也一併處理。
+- **裝備**：把 Custom Text markup 轉成 PoB 物品文字，依顏色判斷稀有度與 mod 類型（B8DAF1 → rune/enchant 隱含詞綴，A29160 → fractured）。
+- **主技能**：預設實際計算每個技能組，取 DPS 最高者；也可以指定 `main_skill`。
+- **重複技能**：完全相同的技能條目只保留第一筆，避免 buff 被重複計算；可用 `keep_duplicate_skills` 關閉。
+
+用一個真實的 Invoker 檔案測試：127/127 天賦、14/14 件裝備、0 個找不到的寶石；57 個技能條目中有 46 個重複。
+
+限制：`.build` 不含物品等級、品質、基底防禦數值，一般 mod 與 implicit 也無法區分（都視為 explicit）；屬性點節點（+5 任意屬性）的選擇也不在檔案裡。

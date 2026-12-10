@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -43,6 +44,29 @@ def load_build(xml: str | None = None, code: str | None = None, path: str | None
     """Load a Path of Building build from XML text, a PoB share code, or a local .xml file path.
     Returns class, level, points used, skills, items and key stats."""
     return _mutate("load_build", xml=xml, code=code, path=path)
+
+
+PLANNER_DIR = Path(os.environ.get(
+    "POB2AI_PLANNER_DIR", Path.home() / "Documents" / "My Games" / "Path of Exile 2" / "BuildPlanner"))
+
+
+@mcp.tool()
+def list_planner_builds() -> list:
+    """List .build files saved by the in-game Build Planner (newest first)."""
+    if not PLANNER_DIR.exists():
+        return []
+    files = sorted(PLANNER_DIR.glob("*.build"), key=lambda f: f.stat().st_mtime, reverse=True)
+    return [{"name": f.stem, "path": str(f), "modified": f.stat().st_mtime} for f in files]
+
+
+@mcp.tool()
+def load_planner_build(path: str, main_skill: str | None = None, level: int | None = None,
+                       keep_duplicate_skills: bool = False) -> dict:
+    """Load an in-game Build Planner .build file (passive tree, skills, items) into PoB.
+    main_skill: name of the skill to treat as main; omitted, the skill with the highest
+    PoB-calculated DPS is chosen. The `import` field reports anything that could not be mapped."""
+    return _mutate("load_buildplanner", path=path, main_skill=main_skill, level=level,
+                   keep_duplicate_skills=keep_duplicate_skills)
 
 
 @mcp.tool()
