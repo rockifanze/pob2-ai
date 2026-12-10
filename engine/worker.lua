@@ -514,14 +514,29 @@ function M.node_power(p)
 	end
 
 	local start = os.clock()
+	-- Identical modKeys share one calculation, except that radius jewels change
+	-- nodes by position: the key also names every radius jewel reaching the node
+	-- (same fix as upstream PathOfBuilding#10575). `p.no_cache` disables sharing.
+	local radiusNodeSets = { }
+	for i, rad in ipairs(build.calcsTab.mainEnv.radiusJewelList or { }) do
+		radiusNodeSets[i] = rad.nodes
+	end
+	local function cacheKey(node)
+		local key = node.modKey
+		for i = 1, #radiusNodeSets do
+			if radiusNodeSets[i][node.id] then key = key .. "|radius" .. i end
+		end
+		return key
+	end
 	local cache, calls = { }, 0
 	local results = { }
 	for _, node in ipairs(candidates) do
-		local single = cache[node.modKey]
+		local ck = not p.no_cache and cacheKey(node) or nil
+		local single = ck and cache[ck]
 		if not single then
 			local out = calc({ [node] = true })
 			single = data.powerStatList.GetFromOutput(out, entry) - baseValue
-			cache[node.modKey] = single
+			if ck then cache[ck] = single end
 			calls = calls + 1
 		end
 		local pathGain = single
