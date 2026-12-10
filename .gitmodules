@@ -1,3 +1,4 @@
 [submodule "vendor/PathOfBuilding-PoE2"]
 	path = vendor/PathOfBuilding-PoE2
-	url = https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git
+	url = https://github.com/rockifanze/PathOfBuilding-PoE2.git
+	branch = pob2ai

@@ -93,18 +93,53 @@ local function hasRadiusJewels()
 	return false
 end
 
--- Calc options for the node loop. `nodeAlloc` can never be accelerated here:
--- allocating nodes is the thing being measured. `skills` is deliberately NOT
--- accelerated: on a real build (Monk/Invoker) reusing the skill list gave
--- wrong results (relative error ~1e12) for a ~17% speed-up.
+-- Mods that initEnv reads while it builds skills and weapon state, i.e. the
+-- work `accelerate.skills` skips (from CalcSetup.lua's skill section and
+-- CalcActiveSkill.lua). A node carrying any of them takes the exact path.
+local SKILL_BUILD_MODS = { }
+for name in ([[ExtraSkill ExtraSupport ExtraSkillMod ExtraSkillStat ExtraMinionSkill
+	ExtraEmpowerMod EnableSkill DisableSkill GemProperty GroupProperty SocketProperty SkillData
+	UseFacebreakerItemDamage UseHollowPalmDamage CanAttackAsOneHandMaceUnarmed GiantsBlood
+	InstrumentsOfPower LordOfTheWilds CanNotUseHelm AdditionalRingSlot SocketRunesOnCharacter
+	GrantedPassive GrantedAscendancyNode PassiveSkillHasNoEffect PassiveSkillHasOtherEffect
+	AllocatedPassiveSkillHasNoEffect NodeModifier]]):gmatch("%a+") do
+	SKILL_BUILD_MODS[name] = true
+end
+
+local skillSafeCache = setmetatable({ }, { __mode = "k" })
+local function skillSafe(node)
+	local v = skillSafeCache[node]
+	if v == nil then
+		v = node.type ~= "Keystone" and node.type ~= "Socket" and not node.ascendancyName
+		for _, mod in ipairs(v and node.modList or { }) do
+			if SKILL_BUILD_MODS[mod.name] then v = false; break end
+		end
+		skillSafeCache[node] = v
+	end
+	return v
+end
+
+-- Calc options for the node loop. `nodeAlloc` can never be accelerated:
+-- allocating nodes is what is being measured. `skills` (rebuilding every
+-- active skill: about half of each calc on real builds) is reused only when
+-- every added node is skill-safe; otherwise this returns nil = exact path.
+-- Requires the CalcOffence Inspiring Ally fix (fork branch pob2ai): without
+-- it a reused skill stays tagged CreatesCompanion (up to 2.6% wrong).
+-- Verify on a build with scripts/check_skill_accel.py or bench_tree.py.
 local function nodeFastOptions(stat)
 	local opts = {
 		requirementsGems = true,
 		-- Item caches include radius-jewel node lists that depend on allocation.
 		requirementsItems = not hasRadiusJewels(),
+		skills = true,
 		skipEHP = stat ~= "TotalEHP" and stat ~= "SecondMinimalMaximumHitTaken",
 	}
-	return function() return opts end
+	return function(nodeSet)
+		for n in pairs(nodeSet) do
+			if not skillSafe(n) then return nil end
+		end
+		return opts
+	end
 end
 
 -------------------------------------------------------------------------------
