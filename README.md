@@ -11,13 +11,23 @@ AI (MCP client) ──stdio──► pob2ai/server.py (MCP tools)
 
 ## 安裝（Windows）
 
+需要：Git、Python 3.11 以上、[uv](https://docs.astral.sh/uv/)、LuaJIT（`winget install DEVCOM.LuaJIT`）。
+
 ```powershell
-git submodule update --init --depth 1
-winget install DEVCOM.LuaJIT
+git clone --recursive https://github.com/rockifanze/pob2-ai.git
+cd pob2-ai
 python scripts/setup_luajit.py          # 產生 tools/luajit-pob（見下方說明）
-gh release download v0.2.4 -R zao/ooz -p "bun-0.2.4-x64-Release.zip" -D tools/ooz
-Expand-Archive tools/ooz/bun-0.2.4-x64-Release.zip tools/ooz   # 只有 treegen 需要
 uv sync
+uv run python scripts/smoke_test.py     # 約 5 秒，全部 ok 代表可以用了
+```
+
+已經 clone 但沒有 `--recursive`：先執行 `git submodule update --init --depth 1`。
+
+只有 treegen（從遊戲客戶端產生天賦樹）另外需要 ooz：
+
+```powershell
+gh release download v0.2.4 -R zao/ooz -p "bun-0.2.4-x64-Release.zip" -D tools/ooz
+Expand-Archive tools/ooz/bun-0.2.4-x64-Release.zip tools/ooz
 ```
 
 **為什麼需要 `setup_luajit.py`**：PoB 的 Lua 程式碼用了 `x += 1` 這種語法，只有 PoB 自帶、打過 patch 的 `runtime/lua51.dll` 能解析，但 PoB 沒有附 console 版的執行檔。這個腳本會複製標準的 `luajit.exe`，把它唯一用到的版本檢查符號 `luaJIT_version_2_1_<N>` 改成 PoB DLL 匯出的名稱（兩者長度相同，可以原地替換），並複製 PoB 的 runtime DLL 到同一個目錄。
@@ -26,7 +36,7 @@ uv sync
 
 ```
 AI（Claude Code 等）
- ├─ Skill  skill/pob2-ai/SKILL.md   工作流程與規則：數字只能來自引擎、先 snapshot 再改、標示假設
+ ├─ Skill  .claude/skills/pob2-ai/SKILL.md   工作流程與規則：數字只能來自引擎、先 snapshot 再改、標示假設
  └─ MCP    pob2ai/server.py         19 個工具
      └─ Engine 介面  pob2ai/engines/base.py
          └─ pob（預設）  PoB 自己的 Lua 計算，跑在 LuaJIT worker（engine/worker.lua）
@@ -35,9 +45,11 @@ AI（Claude Code 等）
 引擎由 `POB2AI_ENGINE` 選擇。之後如果有更好的引擎（授權取得或開源），只要實作同一個介面即可，Skill 與 MCP 不用改。
 
 ### 在 Claude Code 使用
-- 在本 repo 開 Claude Code：`.mcp.json` 會自動提供 `pob2-ai` MCP server（4 個 worker）。
-- 安裝 Skill：把 `skill/pob2-ai` 複製到 `~/.claude/skills/pob2-ai`（所有專案可用）或 `.claude/skills/pob2-ai`。
-- 在其他目錄使用 MCP：
+在 repo 目錄開 Claude Code 就能用，不需要另外安裝。Skill 和 MCP 都只在這個專案內生效：
+- `.mcp.json` 提供 `pob2-ai` MCP server（4 個 worker）。第一次開啟時 Claude Code 會詢問是否啟用。
+- `.claude/skills/pob2-ai/SKILL.md` 是給 AI 的工作流程與規則，Claude Code 會自動載入。
+
+其他支援 MCP 的客戶端可以直接執行 server（stdio）：
 
 ```json
 { "mcpServers": { "pob2-ai": {

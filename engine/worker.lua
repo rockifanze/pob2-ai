@@ -24,6 +24,37 @@ dofile("HeadlessWrapper.lua")
 function ConPrintf(fmt, ...) log(string.format(fmt, ...)) end
 log(string.format("[worker] PoB booted in %.2fs", os.clock() - t0))
 
+-- HeadlessWrapper's Deflate/Inflate are stubs that return "" (the GUI gets
+-- them from SimpleGraphic). PoB codes are zlib streams; use PoB's zlib1.dll.
+do
+	local ffi = require("ffi")
+	ffi.cdef[[
+		unsigned long compressBound(unsigned long sourceLen);
+		int compress2(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen, int level);
+		int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
+	]]
+	local z = ffi.load("zlib1")
+	function Deflate(data)
+		local len = ffi.new("unsigned long[1]", z.compressBound(#data))
+		local buf = ffi.new("uint8_t[?]", len[0])
+		local rc = z.compress2(buf, len, data, #data, 9)
+		if rc ~= 0 then return nil, "zlib compress2 error " .. rc end
+		return ffi.string(buf, len[0])
+	end
+	function Inflate(data)
+		local size = math.max(#data * 8, 65536)
+		for _ = 1, 12 do
+			local len = ffi.new("unsigned long[1]", size)
+			local buf = ffi.new("uint8_t[?]", size)
+			local rc = z.uncompress(buf, len, data, #data)
+			if rc == 0 then return ffi.string(buf, len[0]) end
+			if rc ~= -5 then return nil, "zlib uncompress error " .. rc end -- -5 = Z_BUF_ERROR
+			size = size * 4
+		end
+		return nil, "inflated data too large"
+	end
+end
+
 local json = require("dkjson")
 local unpack = unpack or table.unpack
 

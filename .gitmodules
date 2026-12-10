@@ -2,3 +2,4 @@
 	path = vendor/PathOfBuilding-PoE2
 	url = https://github.com/rockifanze/PathOfBuilding-PoE2.git
 	branch = pob2ai
+	shallow = true

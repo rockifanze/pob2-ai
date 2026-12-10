@@ -5,3 +5,5 @@ tools/luajit-pob/
 tools/ooz/
 work/
 *.log
+.claude/settings.local.json
+.claude/*.local.*

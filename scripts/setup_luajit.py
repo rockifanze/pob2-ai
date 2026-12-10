@@ -26,7 +26,13 @@ VER = re.compile(rb"luaJIT_version_2_1_\d+")
 
 
 def main() -> None:
-    host = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_HOST
+    if len(sys.argv) > 1:
+        host = Path(sys.argv[1])
+    elif DEFAULT_HOST.exists():
+        host = DEFAULT_HOST
+    else:
+        found = shutil.which("luajit")
+        host = Path(found) if found else DEFAULT_HOST
     if not host.exists():
         sys.exit(f"luajit.exe not found at {host}; run: winget install DEVCOM.LuaJIT")
     OUT.mkdir(parents=True, exist_ok=True)
