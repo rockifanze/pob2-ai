@@ -1,6 +1,7 @@
 [project]
 name = "pob2ai"
 version = "0.1.0"
+license = "MIT"
 description = "AI access to Path of Building (PoE2): item comparison and passive-tree suggestions on PoB's own engine"
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.3"]

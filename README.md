@@ -123,3 +123,7 @@ headless 執行 PoB 自己的 exporter（`src/Export/Scripts/passivetree.lua`）
 用一個真實的 Invoker 檔案測試：127/127 天賦、14/14 件裝備、0 個找不到的寶石；57 個技能條目中有 46 個重複。
 
 限制：`.build` 不含物品等級、品質、基底防禦數值，一般 mod 與 implicit 也無法區分（都視為 explicit）；屬性點節點（+5 任意屬性）的選擇也不在檔案裡。
+
+## 授權
+
+pob2-ai 以 [MIT](LICENSE) 授權。`vendor/PathOfBuilding-PoE2` 是 [Path of Building Community (PoE2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) 的 fork，依其自身的 MIT 授權。本專案與 Grinding Gear Games 無關，也未獲其背書；Path of Exile 是 Grinding Gear Games 的商標。treegen 只讀取使用者自己安裝的遊戲客戶端檔案，不讀取記憶體也不擷取封包。
