@@ -184,16 +184,19 @@ def suggest_nodes(stat: str = "CombinedDPS", max_depth: int = 6, top: int = 20,
 @mcp.tool()
 def plan_tree(points: int, objective: dict[str, float] | None = None,
               constraints: dict[str, float] | None = None, max_depth: int = 6,
-              apply: bool = False) -> dict:
+              apply: bool = False, required: list[int] | None = None) -> dict:
     """Plan where to spend `points` passive points, step by step (greedy, every candidate
     computed by the engine). objective: weights on relative change, e.g.
     {"CombinedDPS": 1, "TotalEHP": 0.5} (default DPS only). constraints: minimum values,
     e.g. {"TotalEHP": 20000, "ColdResist": 75}; unmet ones are fixed first. Attribute
-    requirements of gear and gems are always kept. Returns each step (node, points, stat
+    requirements of gear and gems are always kept. required: node ids that must be taken
+    (find them with search_nodes); they are allocated first, nearest first, with their
+    paths, and the remaining points are planned around them. Returns each step (node, points, stat
     changes), the total change and `allocateInOrder`. apply=False (default) leaves the
     build unchanged; apply=True keeps the plan (snapshot first). Takes ~1-2 s per step."""
     return planner.plan_tree(engine(), points=points, objective=objective,
-                             constraints=constraints, max_depth=max_depth, apply=apply)
+                             constraints=constraints, max_depth=max_depth, apply=apply,
+                             required=required)
 
 
 @mcp.tool()

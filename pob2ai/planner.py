@@ -53,14 +53,44 @@ def _row_summary(row: dict[str, Any], base: dict[str, float], keys: list[str]) -
             "points": row["points"], "pathOrDependents": row["alsoChanges"], "changes": changes}
 
 
+def _take_required(engine: Engine, required: list[int], budget: int) -> tuple[list[dict[str, Any]], int]:
+    """Allocate the required nodes, nearest first (the path to each is re-measured
+    after every allocation, so shared paths are paid once). Ascendancy nodes use
+    the separate ascendancy points and do not count against `budget`."""
+    steps: list[dict[str, Any]] = []
+    spent = 0
+    todo = list(dict.fromkeys(required))
+    while todo:
+        infos = [i for i in engine.node_info(node_ids=todo) if not i["allocated"]]
+        if not infos:
+            break
+        unreachable = [i["name"] for i in infos if i.get("pathDist") is None or i["pathDist"] >= 1000]
+        if unreachable:
+            raise ValueError(f"required nodes not reachable from this tree: {unreachable}")
+        nxt = min(infos, key=lambda i: i["pathDist"])
+        cost = 0 if nxt.get("ascendancy") else nxt["pathDist"]
+        if spent + cost > budget:
+            raise ValueError(f"required nodes need more than {budget} points "
+                             f"(stuck at {nxt['name']}, {spent} spent, {cost} more needed)")
+        engine.allocate_nodes(node_ids=[nxt["id"]], deallocate=False, recalc=False)
+        spent += cost
+        steps.append({"phase": "required", "node": nxt["name"], "id": nxt["id"], "type": nxt["type"],
+                      "points": cost, "ascendancy": nxt.get("ascendancy")})
+        todo = [i["id"] for i in infos if i["id"] != nxt["id"]]
+    return steps, spent
+
+
 def plan_tree(engine: Engine, points: int, objective: dict[str, float] | None = None,
               constraints: dict[str, float] | None = None, max_depth: int = 6,
-              apply: bool = False, mode: str = "fast") -> dict[str, Any]:
+              apply: bool = False, mode: str = "fast",
+              required: list[int] | None = None) -> dict[str, Any]:
     """Greedy plan for `points` passive points.
 
     Each step evaluates every reachable node (with its path) and takes:
       - while a constraint is unmet: the one that closes most of the gap per point;
       - otherwise: the best objective gain per point that keeps every constraint met.
+    `required` node ids are taken first (nearest first, paths included), then the
+    rest of the budget goes to the greedy steps.
     The build is restored afterwards unless apply=True.
     """
     objective = objective or {"CombinedDPS": 1.0}
@@ -74,6 +104,10 @@ def plan_tree(engine: Engine, points: int, objective: dict[str, float] | None = 
     remaining = points
     calc_calls = 0
     try:
+        if required:
+            req_steps, spent = _take_required(engine, required, points)
+            steps.extend(req_steps)
+            remaining -= spent
         while remaining > 0:
             r = engine.eval_sets(kind="add", keys=keys, max_depth=max_depth,
                                  max_points=remaining, mode=mode)
@@ -121,6 +155,7 @@ def plan_tree(engine: Engine, points: int, objective: dict[str, float] | None = 
         unmet = {k: total_v for k, lo in constraints.items()
                  if (total_v := engine.stats(keys=[k]).get(k, 0)) < lo}
         node_ids = [s["id"] for s in steps]
+        # Required steps have no per-step values; verify only greedy predictions.
     finally:
         if not apply:
             engine.restore(name=_PLAN_START)

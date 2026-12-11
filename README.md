@@ -1,6 +1,6 @@
 # pob2-ai
 
-讓 AI 直接呼叫 Path of Building (PoE2) 內部的計算引擎：裝備比較、天賦建議，以及從遊戲客戶端重新產生天賦樹資料。PoB 以 git submodule 引用，指向 fork [rockifanze/PathOfBuilding-PoE2](https://github.com/rockifanze/PathOfBuilding-PoE2) 的 `pob2ai` 分支：upstream dev 加上我們的修正（目前只有一個：Inspiring Ally 的 skillTypes 淺拷貝，見 `patches/0001-*`）。
+讓 AI 直接呼叫 Path of Building (PoE2) 內部的計算引擎：裝備比較、天賦建議，以及從遊戲客戶端重新產生天賦樹資料。PoB 以 git submodule 引用，指向 fork [rockifanze/PathOfBuilding-PoE2](https://github.com/rockifanze/PathOfBuilding-PoE2) 的 `pob2ai` 分支，用來放還沒進 upstream 的修正。目前與 upstream dev 相同：我們找到的 Inspiring Ally skillTypes 洩漏已由 [PoB #2694](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/pull/2694) 修進上游。
 
 ```
 AI (MCP client) ──stdio──► pob2ai/server.py (MCP tools)
@@ -89,7 +89,7 @@ python scripts/bench_tree.py [--build x.xml | --code <code>] [--workers N]
 
 - 每次節點計算約 5ms，profiler 顯示其中 **48% 是 `initEnv`**（重建 mod list 與技能），52% 是 `perform`。
 - `mode="fast"` 會在節點「不影響技能建構」時重用 PoB 的技能清單（`accelerate.skills`），其他節點（keystone、珠寶插槽、昇華、帶 ExtraSkill／GemProperty 等 mod 的節點）照樣走完整計算。真 XML build 上單 worker 從 18.2s 降到 **5.9s**，929 個節點與 exact **完全一致**。
-- 這需要 fork 上的修正：upstream 的 Inspiring Ally 會把技能本身標成「會召喚同伴」，重用技能後「同伴在場時」的加成會被錯誤套用（之前看到的錯誤結果就是它）。可用 `scripts/check_skill_accel.py --build <檔案>` 在任何 build 上驗證。
+- 這需要 PoB 0.25.0 以後的版本（含 #2694）：之前的 Inspiring Ally 會把技能本身標成「會召喚同伴」，重用技能後「同伴在場時」的加成會被錯誤套用（之前看到的錯誤結果就是它）。可用 `scripts/check_skill_accel.py --build <檔案>` 在任何 build 上驗證。
 - 真正有效的是：只計算 `max_depth` 內可到達的節點、以 modKey 去除重複，並用多個 process 平行計算。
 
 ## 從遊戲客戶端產生天賦樹（treegen）

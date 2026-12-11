@@ -5,7 +5,7 @@
 Computes every candidate node (and its path) exactly, then again through
 getMiscCalculator's accelerated path with skills reused, and reports
 mismatches. engine/checks/find_polluter.lua then finds the calc that leaves
-state behind (see patches/0001-inspiring-ally-skilltypes-copy.patch).
+state behind (it found the Inspiring Ally leak fixed upstream in PoB #2694).
 """
 from __future__ import annotations
 

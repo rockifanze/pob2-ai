@@ -83,6 +83,10 @@ class Engine(ABC):
         Returns {base: {key: v}, rows: [{node, points, values, alsoChanges}]}."""
 
     @abstractmethod
+    def node_info(self, *, node_ids: list[int]) -> list:
+        """id, name, type, stats, ascendancy, pathDist (points to reach it), allocated."""
+
+    @abstractmethod
     def search_nodes(self, *, query: str, node_type: str | None, limit: int) -> list: ...
 
     @abstractmethod

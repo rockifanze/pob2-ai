@@ -88,6 +88,9 @@ class PobEngine(Engine):
         return self.pool.eval_sets(kind=kind, keys=keys, max_depth=max_depth, max_points=max_points,
                                    mode=mode, include_ascendancy=include_ascendancy)
 
+    def node_info(self, *, node_ids):
+        return self._read("node_info", ids=node_ids)
+
     def search_nodes(self, *, query, node_type=None, limit=30):
         return self._read("search_nodes", query=query, type=node_type, limit=limit)
 

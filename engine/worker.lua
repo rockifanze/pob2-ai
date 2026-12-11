@@ -533,6 +533,16 @@ function M.recalculate()
 	return M.summary()
 end
 
+function M.node_info(p)
+	local out = { }
+	for _, id in ipairs(p.ids or { }) do
+		local node = build.spec.nodes[id]
+		if not node then return nil, "unknown node " .. tostring(id) end
+		out[#out + 1] = nodeInfo(node)
+	end
+	return out
+end
+
 function M.search_nodes(p)
 	local q = (p.query or ""):lower()
 	local out = { }
